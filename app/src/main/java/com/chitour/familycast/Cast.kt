@@ -244,6 +244,11 @@ class App : Application() {
         Store.init(this)
         Proxy.ctx = applicationContext
         CastCtl.app = applicationContext
+        // من اختار Chromecast من قبل يعود إلى تطبيق الاستقبال (لم يعد الاختيار دائمًا)
+        if (!isTv() && Store.pref("migr17") != "1") {
+            if (Store.pref("target") == "cast") Store.setPref("target", "")
+            Store.setPref("migr17", "1")
+        }
         if (!isTv()) TvLink.start(this) else ReceiverService.start(this)
         try {
             val sm = CastContext.getSharedInstance(this).sessionManager

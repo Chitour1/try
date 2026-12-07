@@ -47,7 +47,8 @@ class ReceiverService : Service() {
             val pi = PendingIntent.getActivity(this, 1, Intent(this, TvActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             val n = Notification.Builder(this, "rx").setContentTitle("عرض عائلي")
                 .setContentText("جهاز الاستقبال جاهز").setSmallIcon(R.drawable.ic_notif).setContentIntent(pi).build()
-            if (Build.VERSION.SDK_INT >= 29) startForeground(9, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(9, n)
+            // نوع «جهاز متصل» يسمح به النظام في الخلفية وعند تشغيل التلفاز، بخلاف نوع «تشغيل الوسائط»
+            if (Build.VERSION.SDK_INT >= 29) startForeground(9, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) else startForeground(9, n)
         } catch (e: Exception) { }
         if (server == null) {
             try { server = TvServer(applicationContext).also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true) } } catch (e: Exception) { }
@@ -88,6 +89,7 @@ class ReceiverService : Service() {
     }
 }
 
+/** يشغّل خدمة الاستقبال عند تشغيل التلفاز وبعد تحديث التطبيق */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (ctx.isTv()) ReceiverService.start(ctx)

@@ -577,6 +577,8 @@ class MovieActivity : AppCompatActivity() {
     }
 
     private var tvChecked = false
+    /** Chromecast لهذه المرة فقط، ولا يُحفظ اختيارًا دائمًا */
+    private var castOnce = false
 
     private fun notFound() {
         statusText.text = "لم أجد تطبيق الاستقبال على التلفاز"
@@ -584,7 +586,7 @@ class MovieActivity : AppCompatActivity() {
             .setMessage("افتح تطبيق «عرض عائلي» على التلفاز حتى تظهر شاشة «جهاز الاستقبال جاهز»، وتأكد أن الهاتف والتلفاز على شبكة Wi-Fi نفسها، ثم أعد المحاولة.\n\nإن لم ينجح البحث، فاكتب العنوان الظاهر على شاشة التلفاز.")
             .setPositiveButton("أعد البحث") { _, _ -> castNow() }
             .setNeutralButton("كتابة العنوان") { _, _ -> manualAddress(thenCast = true) }
-            .setNegativeButton("عبر Chromecast") { _, _ -> TvLink.selectCast(); refreshDevice(); castNow() }
+            .setNegativeButton("عبر Chromecast (هذه المرة فقط)") { _, _ -> castOnce = true; castNow() }
             .show()
     }
 
@@ -634,7 +636,7 @@ class MovieActivity : AppCompatActivity() {
 
     private fun castNow() {
         saveFields()
-        if (TvLink.preferTv() && !tvChecked) {
+        if (TvLink.preferTv() && !tvChecked && !castOnce) {
             statusText.text = "أبحث عن تطبيق الاستقبال على التلفاز…"
             TvLink.ensure(this) { rx ->
                 if (rx != null) { tvChecked = true; refreshDevice(); castNow(); tvChecked = false }
@@ -642,7 +644,7 @@ class MovieActivity : AppCompatActivity() {
             }
             return
         }
-        if (TvLink.useTv()) {
+        if (TvLink.useTv() && !castOnce) {
             phoneDetached = false
             val l = TvLink.last
             val given = intent.getLongExtra("pos", 0L).also { intent.removeExtra("pos") }
@@ -667,6 +669,7 @@ class MovieActivity : AppCompatActivity() {
         val given = intent.getLongExtra("pos", 0L).also { intent.removeExtra("pos") }
         val startAt = player?.currentPosition ?: (if (CastCtl.movie === movie) CastCtl.lastPos else given.takeIf { it > 0 } ?: Store.resumeAt(movie))
         val err = CastCtl.load(movie, startAt)
+        if (err == null) statusText.text = "يُعرض عبر Chromecast: يعمل التجاوز والكتم فقط، دون البطاقات والغطاء"
         if (err == "NO_SESSION") {
             pendingCast = true
             toast("اضغط أيقونة البث في الأعلى واختر التلفاز، وسيبدأ العرض وحده")
@@ -814,6 +817,12 @@ class MovieActivity : AppCompatActivity() {
                 }
             }
             if (l != null && l.optString("id") == movie.id && l.optString("state") != "idle") {
+                if (l.optBoolean("expired") && !expiredShown) {
+                    expiredShown = true
+                    AlertDialog.Builder(this).setTitle("انتهت صلاحية الرابط")
+                        .setMessage("رابط هذا الفيلم انتهت صلاحيته عند الموقع. أرسله من تطبيق الأفلام مرة أخرى بزر البث، فيتجدّد الرابط ويبقى معه التجاوز ومكان التوقف.")
+                        .setPositiveButton("حسنًا", null).show()
+                }
                 val pos = l.optLong("pos"); val dur = l.optLong("dur")
                 showPos(pos, dur)
                 Store.savePos(movie, pos, dur)
@@ -854,6 +863,7 @@ class MovieActivity : AppCompatActivity() {
     }
     private var lastMutedBySkip = false
     private var localNoSubs = false
+    private var expiredShown = false
     private var loadSentAt = 0L
 
     override fun onResume() {

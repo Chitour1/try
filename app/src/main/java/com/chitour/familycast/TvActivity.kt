@@ -66,6 +66,7 @@ class TvActivity : AppCompatActivity() {
     private var okTicks = 0
     private var lastPos = 0L
     private var failed = false
+    private var linkExpired = false
     private var msg = ""
     private var backAt = 0L
     private var lastSave = 0L
@@ -184,7 +185,8 @@ class TvActivity : AppCompatActivity() {
     }
 
     private fun refreshIdle() {
-        info.text = "«${tvName()}» • ${Proxy.localIp() ?: "غير متصل"}\n◀ ▶ تقديم وتأخير • القائمة: الجودة والقراءة • «رجوع» مرتين: إيقاف"
+        val perm = if (Settings.canDrawOverlays(this)) "" else "\n⚠ لم يُمنح إذن «الظهور فوق التطبيقات»، فلن يفتح التلفاز الفيلم وحده (اضغط القائمة لمنحه)"
+        info.text = "«${tvName()}» • ${Proxy.localIp() ?: "غير متصل"}\n◀ ▶ تقديم وتأخير • القائمة: الجودة والقراءة • «رجوع» مرتين: إيقاف$perm"
         shelves.removeAllViews()
         val items = TvLib.items()
         if (items.isEmpty()) {
@@ -249,7 +251,7 @@ class TvActivity : AppCompatActivity() {
         segs = parseSegs(j.optJSONArray("segments"))
         skipOn = j.optBoolean("skip", true)
         subsOn = j.optBoolean("subsOn", true)
-        failed = false; retries = 0; okTicks = 0
+        failed = false; retries = 0; okTicks = 0; linkExpired = false
         if (j.has("tts")) reader.mode = j.optInt("tts")
         if (j.has("wps")) Store.wps = j.optDouble("wps", 3.0).toFloat()
         if (j.has("readCards")) Store.readCards = j.optBoolean("readCards")
@@ -284,6 +286,15 @@ class TvActivity : AppCompatActivity() {
             .apply { if (url.lowercase().contains("m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                // رابط منتهي أو مرفوض (403/404/410): لا فائدة من إعادة المحاولة
+                var code = 0
+                var c: Throwable? = error
+                while (c != null) { if (c is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) code = c.responseCode; c = c.cause }
+                if (code in 400..499) {
+                    failed = true; linkExpired = true
+                    show("انتهت صلاحية رابط هذا الفيلم (رمز $code).\nأرسله من تطبيق الأفلام مرة أخرى ليتجدّد الرابط، ويبقى معه التجاوز ومكان التوقف.", 15000)
+                    return
+                }
                 // ترجمة معطوبة أو منتهية لا توقف الفيلم: نعيد تشغيله دونها
                 if (subsCfg.isNotEmpty() && !j.optBoolean("noSubs")) {
                     val c = JSONObject(j.toString()).put("noSubs", true).put("start", max(lastPos, p.currentPosition))
@@ -291,7 +302,7 @@ class TvActivity : AppCompatActivity() {
                     h.post { load(c) }
                     return
                 }
-                if (retries < 8) {
+                if (retries < 4) {
                     retries++
                     show("انقطع البث، أعيد الاتصال ($retries)…")
                     h.postDelayed({
@@ -465,7 +476,7 @@ class TvActivity : AppCompatActivity() {
             .put("pos", p?.currentPosition ?: 0L).put("dur", p?.duration?.takeIf { it > 0 } ?: 0L)
             .put("vol", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
             .put("mute", audio.isStreamMute(AudioManager.STREAM_MUSIC))
-            .put("skip", skipOn).put("subsOn", subsOn).put("card", overlay.cardActive).put("tts", reader.mode).put("qualities", q).put("msg", msg)
+            .put("skip", skipOn).put("subsOn", subsOn).put("card", overlay.cardActive).put("expired", linkExpired).put("tts", reader.mode).put("qualities", q).put("msg", msg)
             .put("name", tvName()).put("crash", Store.pref("lastCrash").take(600))
             .toString()
     }
@@ -475,6 +486,12 @@ class TvActivity : AppCompatActivity() {
         if (e.action == KeyEvent.ACTION_DOWN && overlay.cardActive &&
             (e.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_BACK)) {
             overlay.finishCard(); return true
+        }
+        if (e.action == KeyEvent.ACTION_DOWN && p == null && (e.keyCode == KeyEvent.KEYCODE_MENU || e.keyCode == KeyEvent.KEYCODE_SETTINGS)) {
+            try { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (x: Exception) {
+                try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (y: Exception) { }
+            }
+            return true
         }
         if (e.action == KeyEvent.ACTION_DOWN && p != null) {
             if (!pv.isControllerFullyVisible) when (e.keyCode) {
