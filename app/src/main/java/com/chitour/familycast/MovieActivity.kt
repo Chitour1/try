@@ -246,6 +246,16 @@ class MovieActivity : AppCompatActivity() {
         add2.add(btn("📤 مشاركة القائمة") { shareList() }, 1f)
         col.add(add2)
 
+        // ---- إزاحة كل المقاطع معًا ----
+        col.add(label("إزاحة كل المقاطع معًا (إذا جاءت كلها قبل المشهد أو بعده)", 14f, true))
+        val sh = hbox()
+        sh.add(btn("−10 ث") { shiftAll(-10.0) }, 1f)
+        sh.add(btn("−1 ث") { shiftAll(-1.0) }, 1f)
+        sh.add(btn("+1 ث") { shiftAll(1.0) }, 1f)
+        sh.add(btn("+10 ث") { shiftAll(10.0) }, 1f)
+        sh.add(btn("عدد آخر") { shiftCustom() }, 1.2f)
+        col.add(sh)
+
         // ---- الترجمة ----
         col.add(label("الترجمة", 17f, true))
         val subSw = SwitchCompat(this).apply {
@@ -411,6 +421,31 @@ class MovieActivity : AppCompatActivity() {
         val text = movie.title + "\n" + Util.segmentsToText(movie.segments)
         (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("skips", text))
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "مشاركة قائمة التجاوز"))
+    }
+
+    /** يقدّم كل المقاطع أو يؤخرها معًا بعدد من الثواني (سالب = أبكر، موجب = أبطأ) */
+    private fun shiftAll(d: Double) {
+        if (movie.segments.isEmpty()) { toast("لا مقاطع لإزاحتها"); return }
+        for (seg in movie.segments) {
+            val len = seg.end - seg.start
+            seg.start = maxOf(0.0, seg.start + d)
+            seg.end = maxOf(seg.start + 0.5, if (seg.start == 0.0 && d < 0) len else seg.end + d)
+        }
+        Store.save(); refreshSegs()
+        toast(if (d < 0) "قُدّمت كل المقاطع ${fmtSec(-d)} ثانية" else "أُخّرت كل المقاطع ${fmtSec(d)} ثانية")
+    }
+
+    private fun fmtSec(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else d.toString()
+
+    private fun shiftCustom() {
+        val box = EditText(this).apply {
+            hint = "عدد الثواني، مثل 50 أو 2.5"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        AlertDialog.Builder(this).setTitle("إزاحة كل المقاطع").setView(box)
+            .setPositiveButton("أخّرها (+)") { _, _ -> Util.normalize(box.text.toString()).replace(',', '.').toDoubleOrNull()?.let { shiftAll(it) } ?: toast("اكتب رقمًا") }
+            .setNegativeButton("قدّمها (−)") { _, _ -> Util.normalize(box.text.toString()).replace(',', '.').toDoubleOrNull()?.let { shiftAll(-it) } ?: toast("اكتب رقمًا") }
+            .setNeutralButton("إلغاء", null).show()
     }
 
     private fun markStart() {
