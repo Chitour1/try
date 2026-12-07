@@ -657,6 +657,7 @@ class MovieActivity : AppCompatActivity() {
             statusText.text = "يُرسل إلى «$name»…"
             TvLink.post("/load", j) { ok ->
                 if (ok) {
+                    loadSentAt = System.currentTimeMillis()
                     player?.pause()
                     statusText.text = "يُعرض على «$name» بإنترنت التلفاز" + if (startAt > 0) " — من ${Util.fmt(startAt / 1000.0)}" else ""
                 } else statusText.text = "لم أصل إلى «$name». افتح «عرض عائلي» على التلفاز، وتأكد أن الهاتف والتلفاز على الشبكة نفسها"
@@ -727,7 +728,7 @@ class MovieActivity : AppCompatActivity() {
         if (movie.referer.isNotEmpty()) props["Referer"] = movie.referer
         if (props.isNotEmpty()) ds.setDefaultRequestProperties(props)
         val p = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(DefaultDataSource.Factory(this, ds))).build()
-        val subsCfg = movie.subs.mapIndexed { i, s ->
+        val subsCfg = if (localNoSubs) emptyList() else movie.subs.filter { it.url.startsWith("http") || it.url.startsWith("file") }.mapIndexed { i, s ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
                 .setMimeType(if (s.url.startsWith("file") || s.url.lowercase().contains(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
                 .setLanguage("ar").setLabel(s.label).setSelectionFlags(if (i == 0) C.SELECTION_FLAG_DEFAULT else 0).build()
@@ -736,6 +737,14 @@ class MovieActivity : AppCompatActivity() {
             if (src.lowercase().contains("m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
         p.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (subsCfg.isNotEmpty() && !localNoSubs) {
+                    val at = p.currentPosition
+                    localNoSubs = true
+                    toast("تعذّرت قراءة الترجمة، فشُغّل الفيلم دونها")
+                    handler.post { toggleLocal(); toggleLocal(); player?.seekTo(at) }
+                } else toast("تعذّر تشغيل الفيديو على الهاتف. قد يكون الرابط انتهى")
+            }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                 if (lastMutedBySkip) return
                 val t = cueGroup.cues.joinToString(" ") { it.text?.toString() ?: "" }
@@ -792,6 +801,18 @@ class MovieActivity : AppCompatActivity() {
         if (TvLink.useTv() && !phoneDetached) {
             if (tickN % 4 == 0) TvLink.poll { }
             val l = TvLink.last
+            if (loadSentAt > 0) {
+                val started = l != null && l.optString("id") == movie.id && l.optString("state") != "idle"
+                if (started) loadSentAt = 0
+                else if (System.currentTimeMillis() - loadSentAt > 9000) {
+                    loadSentAt = 0
+                    val crash = l?.optString("crash").orEmpty()
+                    AlertDialog.Builder(this).setTitle("وصل الفيلم إلى التلفاز لكنه لم يبدأ")
+                        .setMessage("افتح تطبيق «عرض عائلي» على التلفاز ثم اضغط «اعرض على التلفاز» مرة أخرى." +
+                            if (crash.isNotBlank()) "\n\nآخر خلل سجّله التلفاز (صوّره وأرسله):\n$crash" else "")
+                        .setPositiveButton("أعد الإرسال") { _, _ -> castNow() }.setNegativeButton("إغلاق", null).show()
+                }
+            }
             if (l != null && l.optString("id") == movie.id && l.optString("state") != "idle") {
                 val pos = l.optLong("pos"); val dur = l.optLong("dur")
                 showPos(pos, dur)
@@ -832,6 +853,8 @@ class MovieActivity : AppCompatActivity() {
         showPos(p.currentPosition, duration())
     }
     private var lastMutedBySkip = false
+    private var localNoSubs = false
+    private var loadSentAt = 0L
 
     override fun onResume() {
         super.onResume()

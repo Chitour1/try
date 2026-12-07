@@ -115,12 +115,24 @@ class TvActivity : AppCompatActivity() {
         refreshIdle()
         pendingLoad?.let { pendingLoad = null; load(it) }
         h.post(loop)
-        askOverlay()
+        if (!showCrash()) askOverlay()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pendingLoad?.let { pendingLoad = null; load(it) }
+    }
+
+    /** إن توقف التطبيق في المرة السابقة أعرض السبب ليُصوَّر */
+    private fun showCrash(): Boolean {
+        val f = File(filesDir, "crash.txt")
+        if (!f.exists()) return false
+        val t = try { f.readText().take(1500) } catch (e: Exception) { "" }
+        f.delete()
+        Store.setPref("lastCrash", t)
+        AlertDialog.Builder(this).setTitle("توقف التطبيق في المرة السابقة")
+            .setMessage("صوّر هذه الرسالة وأرسلها ليُصلح الخلل:\n\n$t").setPositiveButton("حسنًا", null).show()
+        return true
     }
 
     /** إذن الظهور فوق التطبيقات يسمح بفتح شاشة الاستقبال وحدها حين يرسل الهاتف فيلمًا */
@@ -256,10 +268,11 @@ class TvActivity : AppCompatActivity() {
 
         val url = j.optString("url")
         val subsCfg = mutableListOf<MediaItem.SubtitleConfiguration>()
-        val sa = j.optJSONArray("subs")
+        val sa = if (j.optBoolean("noSubs")) null else j.optJSONArray("subs")
         if (sa != null) for (i in 0 until sa.length()) {
             val o = sa.getJSONObject(i)
             val text = o.optString("text"); val su = o.optString("url")
+            if (text.isBlank() && !su.startsWith("http")) continue
             val uri = if (text.isNotEmpty()) {
                 val f = File(cacheDir, "sub_$i.vtt"); f.writeText(Util.toVtt(text)); Uri.fromFile(f)
             } else Uri.parse(su)
@@ -271,6 +284,13 @@ class TvActivity : AppCompatActivity() {
             .apply { if (url.lowercase().contains("m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                // ترجمة معطوبة أو منتهية لا توقف الفيلم: نعيد تشغيله دونها
+                if (subsCfg.isNotEmpty() && !j.optBoolean("noSubs")) {
+                    val c = JSONObject(j.toString()).put("noSubs", true).put("start", max(lastPos, p.currentPosition))
+                    show("تعذّرت قراءة الترجمة، فشُغّل الفيلم دونها", 5000)
+                    h.post { load(c) }
+                    return
+                }
                 if (retries < 8) {
                     retries++
                     show("انقطع البث، أعيد الاتصال ($retries)…")
@@ -446,7 +466,7 @@ class TvActivity : AppCompatActivity() {
             .put("vol", audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max)
             .put("mute", audio.isStreamMute(AudioManager.STREAM_MUSIC))
             .put("skip", skipOn).put("subsOn", subsOn).put("card", overlay.cardActive).put("tts", reader.mode).put("qualities", q).put("msg", msg)
-            .put("name", tvName())
+            .put("name", tvName()).put("crash", Store.pref("lastCrash").take(600))
             .toString()
     }
 
